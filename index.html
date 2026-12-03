@@ -68,13 +68,11 @@ a{color:var(--ac)}
 <body>
 <div id="app"></div>
 <div id="sheet" hidden></div>
-<script src="config.js?v=2"></script>
-<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 "use strict";
 /* ===== 설정 ===== */
-const API = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
-const SCOPE = "https://www.googleapis.com/auth/calendar.events";
+const WORKER = "https://calendar-kakao-alarm.ghdgjstl.workers.dev";
+const API = WORKER + "/g/api/calendar/v3/calendars/primary/events";
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Seoul";
 const TYPES = ["업무","약속","과제","개인","시험","접수","지원 마감","발표"];
 const COL = {"업무":"#3b6df0","약속":"#e08a2e","과제":"#2fa37a","시험":"#8b5cf6","접수":"#8b5cf6","지원 마감":"#c0392b","개인":"#d6609b","발표":"#8b5cf6"};
@@ -107,47 +105,24 @@ function info(e) {
 /* ===== 상태 ===== */
 const now = new Date();
 const S = { y: now.getFullYear(), m: now.getMonth(), sel: ymd(now), ev: null, err: "", busy: false, showDone: false, form: null, nonce: 0 };
-let token = null, tokenExp = 0, tokenClient = null, authErr = "";
 
-/* ===== 로그인 (Google Identity Services) ===== */
-function gisReady() { return window.google && google.accounts && google.accounts.oauth2; }
-function initAuth() {
-  if (tokenClient) return true;
-  if (!gisReady()) return false;
-  tokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: (window.APP_CONFIG || {}).CLIENT_ID, scope: SCOPE,
-    callback: r => {
-      if (r.error) { authErr = r.error === "access_denied" ? "권한이 거부됐어요." : "로그인에 실패했어요 (" + r.error + ")"; waiters.splice(0).forEach(w => w.rej(new Error(authErr))); render(); return; }
-      token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000; authErr = "";
-      lsSet("cal_signed", "1");
-      waiters.splice(0).forEach(w => w.res(token));
-      if (S.ev === null) load(); else render();
-    },
-    error_callback: e => { authErr = e && e.type === "popup_closed" ? "" : "로그인 창을 열지 못했어요."; waiters.splice(0).forEach(w => w.rej(new Error("로그인 필요"))); render(); }
-  });
-  return true;
-}
-const waiters = [];
-function getToken(prompt) {
-  if (token && Date.now() < tokenExp) return Promise.resolve(token);
-  return new Promise((res, rej) => {
-    if (!initAuth()) { rej(new Error("구글 로그인 스크립트를 불러오지 못했어요. 인터넷 연결을 확인하세요.")); return; }
-    waiters.push({ res, rej });
-    tokenClient.requestAccessToken({ prompt: prompt === undefined ? "" : prompt });
-  });
-}
-function signOut() {
-  if (token && gisReady()) google.accounts.oauth2.revoke(token, () => {});
-  token = null; tokenExp = 0; S.ev = null; lsSet("cal_signed", "");
-  render();
-}
+/* ===== 로그인 (워커가 구글 장기 인증을 보관하고, 이 앱은 앱 토큰만 갖는다) ===== */
+const tokenGet = () => lsGet("cal_apptoken");
+let authErr = "";
+(function takeHash() {
+  const m = /^#k=([0-9a-f]{64})$/.exec(location.hash);
+  if (m) { lsSet("cal_apptoken", m[1]); history.replaceState(null, "", location.pathname + location.search); }
+})();
+const goLogin = () => { location.href = WORKER + "/g/login"; };
+function signOut() { lsSet("cal_apptoken", ""); S.ev = null; render(); }
 
 /* ===== API ===== */
 async function api(path, opt) {
   opt = opt || {};
-  const tk = await getToken();
+  const tk = tokenGet();
+  if (!tk) throw new Error("로그인이 필요해요.");
   const r = await fetch(API + path, { method: opt.method || "GET", headers: Object.assign({ Authorization: "Bearer " + tk }, opt.body ? { "Content-Type": "application/json" } : {}), body: opt.body ? JSON.stringify(opt.body) : undefined });
-  if (r.status === 401) { token = null; throw new Error("로그인이 만료됐어요. 다시 눌러 주세요."); }
+  if (r.status === 401) { lsSet("cal_apptoken", ""); throw new Error("로그인이 필요해요. 다시 로그인하세요."); }
   if (r.status === 204) return null;
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error((j.error && j.error.message) || "요청 실패 (" + r.status + ")");
@@ -206,9 +181,8 @@ function list() {
 }
 function render() {
   const app = $("#app");
-  if (!token && !S.ev) {
-    const bad = !(window.APP_CONFIG && /\.apps\.googleusercontent\.com$/.test(window.APP_CONFIG.CLIENT_ID || "") && !/여기에/.test(window.APP_CONFIG.CLIENT_ID));
-    app.innerHTML = '<div class="login"><h1>내 캘린더</h1><p>구글 캘린더 일정을 보고, 추가하고, 완료 처리해요.</p>' + (bad ? '<div class="err">config.js에 OAuth 클라이언트 ID가 아직 없어요.</div>' : '<button class="pri" data-a="login">Google로 로그인</button>') + (authErr ? '<div class="err" style="margin-top:14px">' + esc(authErr) + "</div>" : "") + "</div>";
+  if (!tokenGet()) {
+    app.innerHTML = '<div class="login"><h1>내 캘린더</h1><p>구글 캘린더 일정을 보고, 추가하고, 완료 처리해요.</p><button class="pri" data-a="login">Google로 로그인</button>' + (authErr ? '<div class="err" style="margin-top:14px">' + esc(authErr) + "</div>" : "") + "</div>";
     return;
   }
   const mon = S.y + "년 " + (S.m + 1) + "월";
@@ -288,7 +262,7 @@ document.addEventListener("click", ev => {
   if (t.dataset.ck) { toggleDone(t.dataset.ck); return; }
   if (t.dataset.ed) { openForm((S.ev || []).find(x => x.id === t.dataset.ed)); return; }
   const a = t.dataset.a;
-  if (a === "login") { authErr = ""; getToken("consent").catch(() => {}); }
+  if (a === "login") goLogin();
   else if (a === "out") { if (confirm("로그아웃할까요?")) signOut(); }
   else if (a === "prev" || a === "next") { S.m += a === "next" ? 1 : -1; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; } S.sel = null; S.ev = null; load(); }
   else if (a === "today") { const n = new Date(); const same = n.getFullYear() === S.y && n.getMonth() === S.m; S.y = n.getFullYear(); S.m = n.getMonth(); S.sel = ymd(n); if (same) render(); else { S.ev = null; load(); } }
@@ -311,13 +285,7 @@ $("#sheet").addEventListener("click", ev => { if (ev.target.id === "sheet") { S.
 /* ===== 시작 ===== */
 render();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-window.addEventListener("load", () => {
-  // 이전에 로그인했다면 조용히 토큰을 다시 받아 본다. 실패하면 로그인 버튼이 그대로 보인다.
-  let n = 0; const t = setInterval(() => {
-    if (initAuth() || ++n > 40) { clearInterval(t); if (tokenClient && lsGet("cal_signed") === "1") getToken("").catch(() => {}); }
-  }, 150);
-});
-document.addEventListener("visibilitychange", () => { if (!document.hidden && token && Date.now() > tokenExp) getToken("").catch(() => {}); });
+if (tokenGet()) load();
 </script>
 </body>
 </html>
