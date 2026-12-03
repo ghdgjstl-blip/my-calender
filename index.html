@@ -239,7 +239,6 @@ function render() {
   if (S.err) h += '<div class="err">' + esc(S.err) + (S.err.indexOf("로그인") >= 0 ? ' <button data-a="login">다시 로그인</button>' : "") + "</div>";
   h += S.ev === null ? '<div class="empty">불러오는 중…</div>' : grid() + '<div class="sub"><span>' + (S.sel ? S.sel.slice(5).replace("-", "/") + " 일정" : mon + " 전체") + '</span><button class="ghost" data-a="all">' + (S.sel ? "이번 달 전체 보기" : "") + "</button></div>" + list();
   h += '<div class="sub" style="margin-top:26px;justify-content:flex-start;gap:10px;flex-wrap:wrap"><button class="ghost" data-a="out">로그아웃</button>' +
-    (pushOk() ? (pushOn ? '<button class="ghost" data-a="ptest">테스트 알림</button><button class="ghost" data-a="poff">알림 끄기</button>' : '<button class="ghost" data-a="pon">알림 켜기</button>') : "") +
     "<span>" + (S.busy ? "동기화 중…" : "") + "</span></div>" + (pushMsg ? '<div class="meta" style="margin:-4px 2px 8px">' + esc(pushMsg) + "</div>" : "");
   app.innerHTML = h + '<button class="pri fab" data-a="add" aria-label="일정 추가">+</button>';
 }
@@ -339,7 +338,7 @@ $("#sheet").addEventListener("click", ev => { if (ev.target.id === "sheet") { S.
 /* ===== 시작 ===== */
 render();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
-if (tokenGet()) { load(); pushSync(); }
+if (tokenGet()) load();
 </script>
 </body>
 </html>
