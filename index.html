@@ -160,7 +160,7 @@ async function pushDisable() {
   render();
 }
 async function pushTest() {
-  try { const j = await wk("/g/push/test", { method: "POST", body: {} }); pushMsg = j.sent ? "테스트 알림을 보냈어요. 몇 초 안에 폰에 떠요." : "보낼 곳이 없어요. 알림을 다시 켜 보세요."; }
+  try { const j = await wk("/g/push/test", { method: "POST", body: {} }); pushMsg = (j.sent || j.ntfy) ? "테스트 알림을 보냈어요. 몇 초 안에 폰에 떠요." : "보낼 곳이 없어요. 알림을 다시 켜 보세요."; }
   catch (e) { pushMsg = e.message; }
   render();
 }
