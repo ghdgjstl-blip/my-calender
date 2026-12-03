@@ -116,6 +116,55 @@ let authErr = "";
 const goLogin = () => { location.href = WORKER + "/g/login"; };
 function signOut() { lsSet("cal_apptoken", ""); S.ev = null; render(); }
 
+/* ===== 폰 알림 (웹 푸시) ===== */
+const pushOk = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const b64uBytes = s => { const p = (s + "=".repeat((4 - s.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"); return Uint8Array.from(atob(p), c => c.charCodeAt(0)); };
+let pushOn = false, pushMsg = "";
+async function wk(path, opt) {
+  opt = opt || {};
+  const r = await fetch(WORKER + path, { method: opt.method || "GET", headers: Object.assign({ Authorization: "Bearer " + tokenGet() }, opt.body ? { "Content-Type": "application/json" } : {}), body: opt.body ? JSON.stringify(opt.body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { lsSet("cal_apptoken", ""); throw new Error("로그인이 필요해요. 다시 로그인하세요."); }
+  if (!r.ok) throw new Error((j.error && j.error.message) || "요청 실패 (" + r.status + ")");
+  return j;
+}
+async function pushSync() {            // 현재 구독 상태를 읽고, 이미 켜져 있으면 워커에 다시 알려 둔다
+  if (!pushOk() || !tokenGet()) return;
+  try {
+    const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+    pushOn = !!sub && Notification.permission === "granted";
+    if (pushOn) await wk("/g/push/sub", { method: "POST", body: sub.toJSON() });
+  } catch (e) {}
+  render();
+}
+async function pushEnable() {
+  try {
+    pushMsg = "";
+    if (!pushOk()) throw new Error("이 브라우저는 푸시 알림을 지원하지 않아요.");
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") throw new Error("알림 권한이 꺼져 있어요. 크롬 설정의 사이트 설정에서 알림을 허용해 주세요.");
+    const reg = await navigator.serviceWorker.ready;
+    const k = await fetch(WORKER + "/g/push/key").then(r => r.json());
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uBytes(k.key) });
+    await wk("/g/push/sub", { method: "POST", body: sub.toJSON() });
+    pushOn = true; pushMsg = "알림을 켰어요. 아래 '테스트 알림'으로 확인해 보세요.";
+  } catch (e) { pushMsg = e.message; }
+  render();
+}
+async function pushDisable() {
+  try {
+    const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+    if (sub) { await wk("/g/push/sub", { method: "DELETE", body: { endpoint: sub.endpoint } }); await sub.unsubscribe(); }
+    pushOn = false; pushMsg = "알림을 껐어요.";
+  } catch (e) { pushMsg = e.message; }
+  render();
+}
+async function pushTest() {
+  try { const j = await wk("/g/push/test", { method: "POST", body: {} }); pushMsg = j.sent ? "테스트 알림을 보냈어요. 몇 초 안에 폰에 떠요." : "보낼 곳이 없어요. 알림을 다시 켜 보세요."; }
+  catch (e) { pushMsg = e.message; }
+  render();
+}
+
 /* ===== API ===== */
 async function api(path, opt) {
   opt = opt || {};
@@ -189,7 +238,9 @@ function render() {
   let h = '<div class="head"><button data-a="prev" aria-label="이전 달">‹</button><h1>' + mon + '</h1><button data-a="next" aria-label="다음 달">›</button><button data-a="today">오늘</button></div>';
   if (S.err) h += '<div class="err">' + esc(S.err) + (S.err.indexOf("로그인") >= 0 ? ' <button data-a="login">다시 로그인</button>' : "") + "</div>";
   h += S.ev === null ? '<div class="empty">불러오는 중…</div>' : grid() + '<div class="sub"><span>' + (S.sel ? S.sel.slice(5).replace("-", "/") + " 일정" : mon + " 전체") + '</span><button class="ghost" data-a="all">' + (S.sel ? "이번 달 전체 보기" : "") + "</button></div>" + list();
-  h += '<div class="sub" style="margin-top:26px;justify-content:flex-start;gap:10px"><button class="ghost" data-a="out">로그아웃</button><span>' + (S.busy ? "동기화 중…" : "") + "</span></div>";
+  h += '<div class="sub" style="margin-top:26px;justify-content:flex-start;gap:10px;flex-wrap:wrap"><button class="ghost" data-a="out">로그아웃</button>' +
+    (pushOk() ? (pushOn ? '<button class="ghost" data-a="ptest">테스트 알림</button><button class="ghost" data-a="poff">알림 끄기</button>' : '<button class="ghost" data-a="pon">알림 켜기</button>') : "") +
+    "<span>" + (S.busy ? "동기화 중…" : "") + "</span></div>" + (pushMsg ? '<div class="meta" style="margin:-4px 2px 8px">' + esc(pushMsg) + "</div>" : "");
   app.innerHTML = h + '<button class="pri fab" data-a="add" aria-label="일정 추가">+</button>';
 }
 
@@ -268,6 +319,9 @@ document.addEventListener("click", ev => {
   else if (a === "today") { const n = new Date(); const same = n.getFullYear() === S.y && n.getMonth() === S.m; S.y = n.getFullYear(); S.m = n.getMonth(); S.sel = ymd(n); if (same) render(); else { S.ev = null; load(); } }
   else if (a === "all") { S.sel = null; render(); }
   else if (a === "tgdone") { S.showDone = !S.showDone; render(); }
+  else if (a === "pon") pushEnable();
+  else if (a === "poff") pushDisable();
+  else if (a === "ptest") pushTest();
   else if (a === "add") openForm(null);
   else if (a === "fcancel") { S.form = null; drawForm(); }
   else if (a === "fsave") saveForm();
@@ -285,7 +339,7 @@ $("#sheet").addEventListener("click", ev => { if (ev.target.id === "sheet") { S.
 /* ===== 시작 ===== */
 render();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-if (tokenGet()) load();
+if (tokenGet()) { load(); pushSync(); }
 </script>
 </body>
 </html>
