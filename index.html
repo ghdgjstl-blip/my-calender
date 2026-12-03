@@ -338,7 +338,7 @@ $("#sheet").addEventListener("click", ev => { if (ev.target.id === "sheet") { S.
 
 /* ===== 시작 ===== */
 render();
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(r => r.update()).catch(() => {});
 if (tokenGet()) { load(); pushSync(); }
 </script>
 </body>
