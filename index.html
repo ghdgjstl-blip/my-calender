@@ -46,6 +46,7 @@ button.ghost{border-color:transparent;background:transparent;color:var(--ac);fon
 .ck{flex:none;width:26px;height:26px;border-radius:50%;padding:0;display:grid;place-items:center;font-size:.9rem;line-height:1}
 .ck.on{background:var(--ac);border-color:var(--ac);color:#fff}
 .sep{margin:16px 0 10px;padding-top:10px;border-top:1px solid var(--line)}
+.sbar{display:flex;gap:8px;margin:4px 0 12px}.sbar input{flex:1;min-width:0}
 .empty{color:var(--mut);text-align:center;padding:26px 0}
 .err{border:1px solid var(--danger);color:var(--danger);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:.9rem}
 .fab{position:fixed;right:max(18px,calc(50% - 302px));bottom:calc(env(safe-area-inset-bottom) + 22px);width:56px;height:56px;border-radius:50%;font-size:1.8rem;line-height:1;padding:0;box-shadow:0 6px 18px rgba(0,0,0,.25);z-index:5}
@@ -104,7 +105,7 @@ function info(e) {
 
 /* ===== 상태 ===== */
 const now = new Date();
-const S = { y: now.getFullYear(), m: now.getMonth(), sel: ymd(now), ev: null, err: "", busy: false, showDone: false, form: null, nonce: 0 };
+const S = { y: now.getFullYear(), m: now.getMonth(), sel: ymd(now), ev: null, err: "", busy: false, showDone: false, form: null, nonce: 0, sq: null, sr: null, sbusy: false };
 
 /* ===== 로그인 (워커가 구글 장기 인증을 보관하고, 이 앱은 앱 토큰만 갖는다) ===== */
 const tokenGet = () => lsGet("cal_apptoken");
@@ -192,6 +193,31 @@ async function load() {
   S.busy = false; render();
 }
 
+/* ===== 검색 (캘린더 전체에서 찾는다: 1년 전 ~ 2년 후) ===== */
+async function doSearch() {
+  const q = (S.sq || "").trim();
+  if (!q) { S.sr = null; render(); return; }
+  S.sbusy = true; S.err = ""; render();
+  try {
+    const a = new Date(), b = new Date();
+    a.setFullYear(a.getFullYear() - 1); b.setFullYear(b.getFullYear() + 2);
+    const p = new URLSearchParams({ q, timeMin: a.toISOString(), timeMax: b.toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "100" });
+    const j = await api("?" + p);
+    if (S.sq === null) return;
+    S.sr = (j.items || []).filter(e => e.status !== "cancelled");
+  } catch (e) { S.err = e.message; S.sr = []; }
+  S.sbusy = false; render();
+}
+const findEv = id => (S.ev || []).concat(S.sr || []).find(x => x.id === id);
+function searchView() {
+  const r = S.sr, act = (r || []).filter(e => !isDone(e)), dn = (r || []).filter(isDone);
+  let h = '<form class="sbar" data-form="search"><input data-s="q" type="search" placeholder="제목, 장소, 메모 검색" value="' + esc(S.sq) + '" autocomplete="off"><button class="pri" type="submit">검색</button><button type="button" data-a="sclose">닫기</button></form>';
+  if (S.sbusy) return h + '<div class="empty">찾는 중…</div>';
+  if (r === null) return h + '<div class="empty">검색어를 입력하세요.</div>';
+  if (!r.length) return h + '<div class="empty">찾은 일정이 없어요.</div>';
+  return h + '<div class="sub"><span>' + r.length + "건</span></div>" + act.map(card).join("") + (dn.length ? '<div class="sep"><span class="meta">완료 ' + dn.length + "건</span></div>" + dn.map(card).join("") : "");
+}
+
 /* ===== 일정 목록 ===== */
 const rank = e => { const i = TYPES.indexOf(typeOf(e.summary)); return i < 0 ? 99 : i; };
 function dayEvs(ds) {
@@ -218,7 +244,7 @@ function grid() {
 function card(e) {
   const i = info(e), fin = isDone(e), c = COL[typeOf(e.summary)] || "var(--line)";
   const when = i.allDay ? (i.sd === i.ed ? "종일" : i.sd.slice(5) + " ~ " + i.ed.slice(5)) : i.st + "–" + i.et + (i.sd !== i.ed ? " (" + i.sd.slice(5) + " ~ " + i.ed.slice(5) + ")" : "");
-  const dateTxt = S.sel ? "" : i.sd.slice(5).replace("-", "/") + " · ";
+  const dateTxt = S.sel && S.sq === null ? "" : i.sd.slice(0, 4) !== String(S.y) && S.sq !== null ? i.sd.replace(/-/g, ".") + " · " : i.sd.slice(5).replace("-", "/") + " · ";
   return '<div class="card' + (fin ? " fin" : "") + '" style="border-left-color:' + c + '"><button class="ck' + (fin ? " on" : "") + '" data-ck="' + esc(e.id) + '" aria-label="완료 전환">' + (fin ? "✓" : "") + '</button><div class="b" data-ed="' + esc(e.id) + '"><h3>' + esc((e.summary || "(제목 없음)").replace(DONE, "")) + '</h3><div class="meta">' + dateTxt + when + (e.location ? " · " + esc(e.location) : "") + "</div></div></div>";
 }
 function list() {
@@ -235,8 +261,9 @@ function render() {
     return;
   }
   const mon = S.y + "년 " + (S.m + 1) + "월";
-  let h = '<div class="head"><button data-a="prev" aria-label="이전 달">‹</button><h1>' + mon + '</h1><button data-a="next" aria-label="다음 달">›</button><button data-a="today">오늘</button></div>';
+  let h = '<div class="head"><button data-a="prev" aria-label="이전 달">‹</button><h1>' + mon + '</h1><button data-a="next" aria-label="다음 달">›</button><button data-a="today">오늘</button><button data-a="search" aria-label="검색">검색</button></div>';
   if (S.err) h += '<div class="err">' + esc(S.err) + (S.err.indexOf("로그인") >= 0 ? ' <button data-a="login">다시 로그인</button>' : "") + "</div>";
+  if (S.sq !== null) { app.innerHTML = '<div class="head"><h1>검색</h1></div>' + (S.err ? '<div class="err">' + esc(S.err) + "</div>" : "") + searchView() + '<button class="pri fab" data-a="add" aria-label="일정 추가">+</button>'; const si = app.querySelector("[data-s=q]"); if (si && !S.sr && !S.sbusy) si.focus(); return; }
   h += S.ev === null ? '<div class="empty">불러오는 중…</div>' : grid() + '<div class="sub"><span>' + (S.sel ? S.sel.slice(5).replace("-", "/") + " 일정" : mon + " 전체") + '</span><button class="ghost" data-a="all">' + (S.sel ? "이번 달 전체 보기" : "") + "</button></div>" + list();
   h += '<div class="sub" style="margin-top:26px;justify-content:flex-start;gap:10px;flex-wrap:wrap"><button class="ghost" data-a="out">로그아웃</button>' +
     "<span>" + (S.busy ? "동기화 중…" : "") + "</span></div>" + (pushMsg ? '<div class="meta" style="margin:-4px 2px 8px">' + esc(pushMsg) + "</div>" : "");
@@ -250,7 +277,7 @@ function openForm(ev) {
   const m = raw.match(/^\[([^\]]+)\]\s*/);
   const type = m && TYPES.indexOf(m[1]) >= 0 ? m[1] : "";
   S.form = { id: e ? e.id : null, title: type ? raw.replace(m[0], "") : raw, type, fin: e ? isDone(e) : false, allDay: e ? i.allDay : true,
-    sd: e ? i.sd : base, ed: e ? i.ed : base, st: e ? (i.st || "09:00") : "09:00", et: e ? (i.et || "10:00") : "10:00", loc: e ? e.location || "" : "", desc: e ? e.description || "" : "", link: e ? e.htmlLink : "", busy: false, err: "" };
+    sd: e ? i.sd : base, ed: e ? i.ed : base, st: e ? (i.st || "09:00") : "09:00", et: e ? (i.et || "10:00") : "10:00", loc: e ? e.location || "" : "", desc: e ? e.description || "" : "", rep: "", cnt: 4, link: e ? e.htmlLink : "", busy: false, err: "" };
   drawForm();
 }
 function drawForm() {
@@ -264,6 +291,7 @@ function drawForm() {
     '<label class="chk"><input type="checkbox" data-f="allDay"' + (f.allDay ? " checked" : "") + "> 종일</label>" +
     '<div class="row"><div><label>시작일</label><input type="date" data-f="sd" value="' + f.sd + '"></div><div><label>종료일</label><input type="date" data-f="ed" value="' + f.ed + '"></div></div>' +
     (f.allDay ? "" : '<div class="row"><div><label>시작 시간</label><input type="time" data-f="st" value="' + f.st + '"></div><div><label>종료 시간</label><input type="time" data-f="et" value="' + f.et + '"></div></div>') +
+    (f.id ? "" : '<div class="row"><div><label>반복</label><select data-f="rep">' + [["", "반복 안 함"], ["DAILY", "매일"], ["WEEKLY", "매주"], ["MONTHLY", "매월"], ["YEARLY", "매년"]].map(o => '<option value="' + o[0] + '"' + (o[0] === f.rep ? " selected" : "") + ">" + o[1] + "</option>").join("") + "</select></div>" + (f.rep ? '<div><label>횟수</label><input type="number" min="2" max="60" data-f="cnt" value="' + f.cnt + '"></div>' : "") + "</div>") +
     '<label>장소</label><input data-f="loc" value="' + esc(f.loc) + '">' +
     '<label>메모</label><textarea data-f="desc">' + esc(f.desc) + "</textarea>" +
     '<label class="chk"><input type="checkbox" data-f="fin"' + (f.fin ? " checked" : "") + "> 완료 (알림 끄기)</label>" +
@@ -279,24 +307,25 @@ async function saveForm() {
   const body = { summary, location: f.loc, description: f.desc };
   if (f.allDay) { body.start = { date: f.sd }; body.end = { date: addDay(f.ed, 1) }; }
   else { body.start = { dateTime: f.sd + "T" + f.st + ":00", timeZone: TZ }; body.end = { dateTime: f.ed + "T" + f.et + ":00", timeZone: TZ }; }
+  if (!f.id && f.rep) body.recurrence = ["RRULE:FREQ=" + f.rep + ";COUNT=" + Math.min(60, Math.max(2, parseInt(f.cnt, 10) || 2))];
   if (f.fin) body.reminders = { useDefault: false, overrides: [] };
   else if (f.id) body.reminders = { useDefault: true };
   f.busy = true; f.err = ""; drawForm();
   try {
     if (f.id) await api("/" + encodeURIComponent(f.id) + "?sendUpdates=none", { method: "PATCH", body });
     else await api("?sendUpdates=none", { method: "POST", body });
-    S.form = null; drawForm(); S.ev = null; await load();
+    S.form = null; drawForm(); S.ev = null; await load(); if (S.sq) doSearch();
   } catch (e) { f.busy = false; f.err = e.message; drawForm(); }
 }
 async function delEvent() {
   const f = S.form; if (!f || !f.id) return;
   if (!confirm("이 일정을 삭제할까요? 되돌릴 수 없어요.")) return;
   f.busy = true; drawForm();
-  try { await api("/" + encodeURIComponent(f.id) + "?sendUpdates=none", { method: "DELETE" }); S.form = null; drawForm(); S.ev = null; await load(); }
+  try { await api("/" + encodeURIComponent(f.id) + "?sendUpdates=none", { method: "DELETE" }); S.form = null; drawForm(); S.ev = null; await load(); if (S.sq) doSearch(); }
   catch (e) { f.busy = false; f.err = e.message; drawForm(); }
 }
 async function toggleDone(id) {
-  const e = (S.ev || []).find(x => x.id === id); if (!e) return;
+  const e = findEv(id); if (!e) return;
   const fin = !isDone(e), plain = (e.summary || "").replace(DONE, "");
   const body = { summary: fin ? "[완료] " + plain : plain, reminders: fin ? { useDefault: false, overrides: [] } : { useDefault: true } };
   const old = { summary: e.summary, reminders: e.reminders };
@@ -310,7 +339,7 @@ document.addEventListener("click", ev => {
   const t = ev.target.closest("[data-a],[data-day],[data-ck],[data-ed]"); if (!t) return;
   if (t.dataset.day) { S.sel = S.sel === t.dataset.day ? null : t.dataset.day; render(); return; }
   if (t.dataset.ck) { toggleDone(t.dataset.ck); return; }
-  if (t.dataset.ed) { openForm((S.ev || []).find(x => x.id === t.dataset.ed)); return; }
+  if (t.dataset.ed) { openForm(findEv(t.dataset.ed)); return; }
   const a = t.dataset.a;
   if (a === "login") goLogin();
   else if (a === "out") { if (confirm("로그아웃할까요?")) signOut(); }
@@ -318,6 +347,8 @@ document.addEventListener("click", ev => {
   else if (a === "today") { const n = new Date(); const same = n.getFullYear() === S.y && n.getMonth() === S.m; S.y = n.getFullYear(); S.m = n.getMonth(); S.sel = ymd(n); if (same) render(); else { S.ev = null; load(); } }
   else if (a === "all") { S.sel = null; render(); }
   else if (a === "tgdone") { S.showDone = !S.showDone; render(); }
+  else if (a === "search") { S.sq = ""; S.sr = null; render(); }
+  else if (a === "sclose") { S.sq = null; S.sr = null; render(); }
   else if (a === "pon") pushEnable();
   else if (a === "poff") pushDisable();
   else if (a === "ptest") pushTest();
@@ -326,12 +357,14 @@ document.addEventListener("click", ev => {
   else if (a === "fsave") saveForm();
   else if (a === "fdel") delEvent();
 });
+document.addEventListener("submit", ev => { if (ev.target.dataset && ev.target.dataset.form === "search") { ev.preventDefault(); doSearch(); } });
 document.addEventListener("input", ev => {
+  if (ev.target.dataset && ev.target.dataset.s === "q") { S.sq = ev.target.value; return; }
   const k = ev.target.dataset && ev.target.dataset.f; if (!k || !S.form) return;
   const f = S.form, v = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
   f[k] = v;
   if (k === "sd" && f.ed < v) { f.ed = v; drawForm(); }
-  else if (k === "allDay") drawForm();
+  else if (k === "allDay" || k === "rep") drawForm();
 });
 $("#sheet").addEventListener("click", ev => { if (ev.target.id === "sheet") { S.form = null; drawForm(); } });
 
