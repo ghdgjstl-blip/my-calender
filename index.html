@@ -37,7 +37,9 @@ button.ghost{border-color:transparent;background:transparent;color:var(--ac);fon
 .dc.hl .n{font-weight:800}
 @keyframes hlp{0%{transform:scale(1)}35%{transform:scale(1.14)}100%{transform:scale(1)}}
 .card.hl{outline:2px solid var(--ac);background:var(--acbg)}
-.card{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#app,#app *{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+#app a,#app img{-webkit-user-drag:none}
+input,textarea,select,#sheet,#sheet *{-webkit-user-select:text;user-select:text}
 @media (prefers-reduced-motion:reduce){.dc.hl{animation:none}}
 .dots{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;max-width:100%}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--ac)}
@@ -405,7 +407,11 @@ const pressFired = () => { const f = _fired; _fired = false; return f; };
   document.addEventListener("pointermove", e => { if (tm && (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10)) stop(); });
   ["pointerup", "pointercancel"].forEach(n => document.addEventListener(n, stop));
   document.addEventListener("scroll", stop, { passive: true, capture: true });
-  document.addEventListener("contextmenu", e => { if (e.target.closest && e.target.closest("[data-ed]")) e.preventDefault(); });
+  // 길게 눌렀을 때 폰의 기본 메뉴(복사·선택·공유)가 뜨지 않도록 앱 화면 전체에서 막는다 (입력칸과 편집 창은 제외)
+  const keep = t => t.closest && t.closest("input,textarea,select,#sheet");
+  document.addEventListener("contextmenu", e => { if (!keep(e.target)) e.preventDefault(); });
+  document.addEventListener("selectstart", e => { if (!keep(e.target)) e.preventDefault(); });
+  document.addEventListener("dragstart", e => { if (!keep(e.target)) e.preventDefault(); });
 })();
 
 /* ===== 이벤트 ===== */
