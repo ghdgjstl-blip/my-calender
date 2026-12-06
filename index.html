@@ -64,6 +64,10 @@ input,textarea,select,#sheet,#sheet *{-webkit-user-select:text;user-select:text}
 .meta{color:var(--mut);font-size:.82rem}
 .ck{flex:none;width:26px;height:26px;border-radius:50%;padding:0;display:grid;place-items:center;font-size:.9rem;line-height:1}
 .ck.on{background:var(--ac);border-color:var(--ac);color:#fff}
+.st{flex:none;width:34px;height:34px;margin:-4px -6px 0 0;padding:0;border-color:transparent;background:transparent;font-size:1.25rem;line-height:1;color:var(--mut);opacity:.55}
+.st.on{color:#e6a700;opacity:1}
+.dd{display:inline-block;margin-right:6px;padding:0 7px;border-radius:999px;background:var(--acbg);color:var(--ac);font-weight:700;font-size:.74rem}
+.dd.hot{background:var(--danger);color:#fff}
 .sep{margin:16px 0 10px;padding-top:10px;border-top:1px solid var(--line)}
 .mv{will-change:transform,opacity}
 .mv.outL{transform:translateX(-36px);opacity:0;transition:transform .14s ease-in,opacity .14s ease-in}
@@ -268,11 +272,19 @@ function grid() {
   }
   return h + "</div>";
 }
+const isStar = e => !!(e && e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.star === "1");
+function dday(e) {
+  if (!isStar(e) || isDone(e)) return null;
+  const i = info(e), t0 = ymd(new Date());
+  if (i.ed < t0) return null;
+  const n = Math.round((new Date(i.sd + "T00:00:00") - new Date(t0 + "T00:00:00")) / 864e5);
+  return { n, tag: n < 0 ? "진행 중" : n === 0 ? "D-Day" : "D-" + n };
+}
 function card(e) {
   const i = info(e), fin = isDone(e), c = COL[typeOf(e.summary)] || "var(--line)";
   const when = i.allDay ? (i.sd === i.ed ? "종일" : i.sd.slice(5) + " ~ " + i.ed.slice(5)) : i.st + "–" + i.et + (i.sd !== i.ed ? " (" + i.sd.slice(5) + " ~ " + i.ed.slice(5) + ")" : "");
   const dateTxt = S.sel && S.sq === null ? "" : i.sd.slice(0, 4) !== String(S.y) && S.sq !== null ? i.sd.replace(/-/g, ".") + " · " : i.sd.slice(5).replace("-", "/") + " · ";
-  return '<div class="card' + (fin ? " fin" : "") + (S.hl && S.hl.id === e.id ? " hl" : "") + '" style="border-left-color:' + c + '"><button class="ck' + (fin ? " on" : "") + '" data-ck="' + esc(e.id) + '" aria-label="완료 전환">' + (fin ? "✓" : "") + '</button><div class="b" data-ed="' + esc(e.id) + '"><h3>' + esc((e.summary || "(제목 없음)").replace(DONE, "")) + '</h3><div class="meta">' + dateTxt + when + (e.location ? " · " + esc(e.location) : "") + "</div></div></div>";
+  return '<div class="card' + (fin ? " fin" : "") + (S.hl && S.hl.id === e.id ? " hl" : "") + '" style="border-left-color:' + c + '"><button class="ck' + (fin ? " on" : "") + '" data-ck="' + esc(e.id) + '" aria-label="완료 전환">' + (fin ? "✓" : "") + '</button><div class="b" data-ed="' + esc(e.id) + '"><h3>' + esc((e.summary || "(제목 없음)").replace(DONE, "")) + '</h3><div class="meta">' + (dday(e) ? '<span class="dd' + (dday(e).n <= 1 ? " hot" : "") + '">' + dday(e).tag + "</span>" : "") + dateTxt + when + (e.location ? " · " + esc(e.location) : "") + '</div></div><button class="st' + (isStar(e) ? " on" : "") + '" data-st="' + esc(e.id) + '" aria-label="별표 전환">' + (isStar(e) ? "★" : "☆") + "</button></div>";
 }
 function list() {
   const a = shown(), act = a.filter(e => !isDone(e)), dn = a.filter(isDone);
@@ -284,7 +296,8 @@ function list() {
 async function nextLoad() {
   try {
     const a = new Date(), b = new Date(); b.setDate(b.getDate() + 60);
-    const q = new URLSearchParams({ timeMin: a.toISOString(), timeMax: b.toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "30" });
+    b.setFullYear(b.getFullYear() + 1);
+    const q = new URLSearchParams({ timeMin: a.toISOString(), timeMax: b.toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "20", privateExtendedProperty: "star=1" });
     const j = await api("?" + q);
     S.nx = (j.items || []).filter(e => e.status !== "cancelled");
     lsSet("cal_next", JSON.stringify(S.nx));
@@ -294,12 +307,12 @@ async function nextLoad() {
 function nextBar() {
   if (S.nx === undefined) { try { S.nx = JSON.parse(lsGet("cal_next") || "null"); } catch (e) { S.nx = null; } }
   const now = new Date(), t0 = ymd(now);
-  const f = (S.nx || []).filter(x => !isDone(x)).map(x => [x, info(x)]).find(([x, i]) => i.allDay ? i.ed >= t0 : new Date(x.end.dateTime) > now);
+  const f = (S.nx || []).filter(x => !isDone(x) && isStar(x)).map(x => [x, info(x)]).find(([x, i]) => i.allDay ? i.ed >= t0 : new Date(x.end.dateTime) > now);
   if (!f) return "";
   const x = f[0], i = f[1], d = Math.round((new Date(i.sd + "T00:00:00") - new Date(t0 + "T00:00:00")) / 864e5);
   const tag = d < 0 ? "진행 중" : d === 0 ? "오늘" : "D-" + d;
   const when = i.sd.slice(5).replace("-", "/") + (i.allDay ? "" : " " + i.st);
-  return '<button class="nxt" data-nx="' + esc(x.id) + '"><span class="nl">다음 일정</span><span class="nt">' + when + " · " + esc((x.summary || "(제목 없음)").replace(DONE, "")) + '</span><span class="nd' + (d <= 1 ? " hot" : "") + '">' + tag + "</span></button>";
+  return '<button class="nxt" data-nx="' + esc(x.id) + '"><span class="nl">★ 다음</span><span class="nt">' + when + " · " + esc((x.summary || "(제목 없음)").replace(DONE, "")) + '</span><span class="nd' + (d <= 1 ? " hot" : "") + '">' + tag + "</span></button>";
 }
 function render() {
   const app = $("#app");
@@ -374,6 +387,19 @@ async function delEvent() {
   try { await api("/" + encodeURIComponent(f.id) + "?sendUpdates=none", { method: "DELETE" }); S.form = null; drawForm(); S.ev = null; await load(); if (S.sq) doSearch(); }
   catch (e) { f.busy = false; f.err = e.message; drawForm(); }
 }
+async function toggleStar(id) {
+  const e = findEv(id); if (!e) return;
+  const on = !isStar(e), old = e.extendedProperties;
+  const ep = JSON.parse(JSON.stringify(old || {})); ep.private = Object.assign({}, ep.private || {});
+  if (on) ep.private.star = "1"; else delete ep.private.star;
+  e.extendedProperties = ep;
+  (S.nx || []).forEach(x => { if (x.id === id) x.extendedProperties = ep; });
+  render();
+  try {
+    await api("/" + encodeURIComponent(id) + "?sendUpdates=none", { method: "PATCH", body: { extendedProperties: { private: { star: on ? "1" : null } } } });
+    lsSet("cal_ev_" + S.y + "-" + S.m, JSON.stringify(S.ev)); nextLoad();
+  } catch (er) { e.extendedProperties = old; S.err = er.message; render(); }
+}
 async function toggleDone(id) {
   const e = findEv(id); if (!e) return;
   const fin = !isDone(e), plain = (e.summary || "").replace(DONE, "");
@@ -425,6 +451,15 @@ function peek(e) {
   render(); if (S.hl) showGrid();
 }
 function showGrid() { const g = document.querySelector(".grid"); if (g) g.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
+let _lock = 0;
+function lockSheet() {
+  _lock = performance.now() + 900;
+  const sh = $("#sheet"); sh.style.pointerEvents = "none";
+  const free = () => { setTimeout(() => { sh.style.pointerEvents = ""; }, Math.max(400, _lock - performance.now())); };
+  ["pointerup", "pointercancel"].forEach(n => document.addEventListener(n, free, { once: true, capture: true }));
+  setTimeout(() => { sh.style.pointerEvents = ""; }, 3000);
+}
+document.addEventListener("focusin", e => { if (performance.now() < _lock && e.target.closest && e.target.closest("#sheet")) e.target.blur(); }, true);
 let _fired = false;
 const pressFired = () => { const f = _fired; _fired = false; return f; };
 (function press() {
@@ -433,7 +468,7 @@ const pressFired = () => { const f = _fired; _fired = false; return f; };
   document.addEventListener("pointerdown", e => {
     const b = e.target.closest && e.target.closest("[data-ed]"); if (!b || e.button > 0) return;
     stop(); _fired = false; sx = e.clientX; sy = e.clientY;
-    tm = setTimeout(() => { tm = null; const ev = findEv(b.dataset.ed); if (!ev) return; _fired = true; try { navigator.vibrate && navigator.vibrate(15); } catch (er) {} openForm(ev); }, 500);
+    tm = setTimeout(() => { tm = null; const ev = findEv(b.dataset.ed); if (!ev) return; _fired = true; try { navigator.vibrate && navigator.vibrate(15); } catch (er) {} openForm(ev); lockSheet(); }, 500);
   });
   document.addEventListener("pointermove", e => { if (tm && (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10)) stop(); });
   ["pointerup", "pointercancel"].forEach(n => document.addEventListener(n, stop));
@@ -447,7 +482,8 @@ const pressFired = () => { const f = _fired; _fired = false; return f; };
 
 /* ===== 이벤트 ===== */
 document.addEventListener("click", ev => {
-  const t = ev.target.closest("[data-a],[data-day],[data-ck],[data-ed],[data-nx]"); if (!t) return;
+  const t = ev.target.closest("[data-a],[data-day],[data-ck],[data-ed],[data-nx],[data-st]"); if (!t) return;
+  if (t.dataset.st) { toggleStar(t.dataset.st); return; }
   if (t.dataset.nx) { const x = (S.nx || []).find(e => e.id === t.dataset.nx); if (x) { const t0 = ymd(new Date()), i = info(x), tg = i.sd < t0 ? t0 : i.sd, Y = +tg.slice(0, 4), M = +tg.slice(5, 7) - 1, same = Y === S.y && M === S.m; S.hl = null; S.sel = tg; S.y = Y; S.m = M; if (same) render(); else { S.ev = null; load(); } setTimeout(showGrid, 60); } return; }
   if (t.dataset.day) { S.hl = null; S.sel = S.sel === t.dataset.day ? null : t.dataset.day; render(); return; }
   if (t.dataset.ck) { toggleDone(t.dataset.ck); return; }
