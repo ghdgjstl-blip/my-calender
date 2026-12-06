@@ -46,6 +46,14 @@ button.ghost{border-color:transparent;background:transparent;color:var(--ac);fon
 .ck{flex:none;width:26px;height:26px;border-radius:50%;padding:0;display:grid;place-items:center;font-size:.9rem;line-height:1}
 .ck.on{background:var(--ac);border-color:var(--ac);color:#fff}
 .sep{margin:16px 0 10px;padding-top:10px;border-top:1px solid var(--line)}
+.mv{will-change:transform,opacity}
+.mv.outL{transform:translateX(-36px);opacity:0;transition:transform .14s ease-in,opacity .14s ease-in}
+.mv.outR{transform:translateX(36px);opacity:0;transition:transform .14s ease-in,opacity .14s ease-in}
+@keyframes inR{from{transform:translateX(44px);opacity:0}to{transform:none;opacity:1}}
+@keyframes inL{from{transform:translateX(-44px);opacity:0}to{transform:none;opacity:1}}
+.mv.inR{animation:inR .22s cubic-bezier(.2,.8,.2,1)}
+.mv.inL{animation:inL .22s cubic-bezier(.2,.8,.2,1)}
+@media (prefers-reduced-motion:reduce){.mv.inR,.mv.inL{animation:none}}
 .sbar{display:flex;gap:8px;margin:4px 0 12px}.sbar input{flex:1;min-width:0}
 .empty{color:var(--mut);text-align:center;padding:26px 0}
 .err{border:1px solid var(--danger);color:var(--danger);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:.9rem}
@@ -105,7 +113,7 @@ function info(e) {
 
 /* ===== 상태 ===== */
 const now = new Date();
-const S = { y: now.getFullYear(), m: now.getMonth(), sel: ymd(now), ev: null, err: "", busy: false, showDone: false, form: null, nonce: 0, sq: null, sr: null, sbusy: false };
+const S = { y: now.getFullYear(), m: now.getMonth(), sel: ymd(now), ev: null, err: "", busy: false, showDone: false, form: null, nonce: 0, anim: 0, sq: null, sr: null, sbusy: false };
 
 /* ===== 로그인 (워커가 구글 장기 인증을 보관하고, 이 앱은 앱 토큰만 갖는다) ===== */
 const tokenGet = () => lsGet("cal_apptoken");
@@ -264,7 +272,9 @@ function render() {
   let h = '<div class="head"><button data-a="prev" aria-label="이전 달">‹</button><h1>' + mon + '</h1><button data-a="next" aria-label="다음 달">›</button><button data-a="today">오늘</button><button data-a="search" aria-label="검색">검색</button></div>';
   if (S.err) h += '<div class="err">' + esc(S.err) + (S.err.indexOf("로그인") >= 0 ? ' <button data-a="login">다시 로그인</button>' : "") + "</div>";
   if (S.sq !== null) { app.innerHTML = '<div class="head"><h1>검색</h1></div>' + (S.err ? '<div class="err">' + esc(S.err) + "</div>" : "") + searchView() + '<button class="pri fab" data-a="add" aria-label="일정 추가">+</button>'; const si = app.querySelector("[data-s=q]"); if (si && !S.sr && !S.sbusy) si.focus(); return; }
-  h += S.ev === null ? '<div class="empty">불러오는 중…</div>' : grid() + '<div class="sub"><span>' + (S.sel ? S.sel.slice(5).replace("-", "/") + " 일정" : mon + " 전체") + '</span><button class="ghost" data-a="all">' + (S.sel ? "이번 달 전체 보기" : "") + "</button></div>" + list();
+  const mv = S.ev !== null && S.anim ? (S.anim > 0 ? " inR" : " inL") : "";
+  if (S.ev !== null) S.anim = 0;
+  h += S.ev === null ? '<div class="empty">불러오는 중…</div>' : '<div class="mv' + mv + '">' + grid() + '<div class="sub"><span>' + (S.sel ? S.sel.slice(5).replace("-", "/") + " 일정" : mon + " 전체") + '</span><button class="ghost" data-a="all">' + (S.sel ? "이번 달 전체 보기" : "") + "</button></div>" + list() + "</div>";
   h += '<div class="sub" style="margin-top:26px;justify-content:flex-start;gap:10px;flex-wrap:wrap"><button class="ghost" data-a="out">로그아웃</button>' +
     "<span>" + (S.busy ? "동기화 중…" : "") + "</span></div>" + (pushMsg ? '<div class="meta" style="margin:-4px 2px 8px">' + esc(pushMsg) + "</div>" : "");
   app.innerHTML = h + '<button class="pri fab" data-a="add" aria-label="일정 추가">+</button>';
@@ -335,9 +345,17 @@ async function toggleDone(id) {
 }
 
 /* ===== 달 이동 (버튼, 손가락으로 좌우로 쓸기) ===== */
+let moving = false;
 function moveMonth(d) {
-  S.m += d; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; }
-  S.sel = null; S.ev = null; load();
+  if (moving) return;
+  const go = () => {
+    S.m += d; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; }
+    S.sel = null; S.ev = null; S.anim = d; moving = false; load();
+  };
+  const el = document.querySelector(".mv");
+  if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) { go(); return; }
+  moving = true; el.classList.add(d > 0 ? "outL" : "outR");
+  setTimeout(go, 140);
 }
 (function swipe() {
   let x0 = 0, y0 = 0, t0 = 0, ok = false;
