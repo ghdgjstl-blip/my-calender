@@ -33,6 +33,12 @@ button.ghost{border-color:transparent;background:transparent;color:var(--ac);fon
 .dc.today .n{background:var(--ac);color:#fff;border-radius:999px;padding:0 6px}
 .dc.sel{background:var(--acbg);outline:2px solid var(--ac)}
 .dc.out{opacity:.35}
+.dc.hl{background:var(--acbg);outline:2px solid var(--ac);animation:hlp .7s ease-out}
+.dc.hl .n{font-weight:800}
+@keyframes hlp{0%{transform:scale(1)}35%{transform:scale(1.14)}100%{transform:scale(1)}}
+.card.hl{outline:2px solid var(--ac);background:var(--acbg)}
+.card{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+@media (prefers-reduced-motion:reduce){.dc.hl{animation:none}}
 .dots{display:flex;flex-wrap:wrap;justify-content:center;gap:2px;max-width:100%}
 .dot{width:6px;height:6px;border-radius:50%;background:var(--ac)}
 .dot.fin{opacity:.3}
@@ -113,7 +119,7 @@ function info(e) {
 
 /* ===== 상태 ===== */
 const now = new Date();
-const S = { y: now.getFullYear(), m: now.getMonth(), sel: ymd(now), ev: null, err: "", busy: false, showDone: false, form: null, nonce: 0, anim: 0, sq: null, sr: null, sbusy: false };
+const S = { y: now.getFullYear(), m: now.getMonth(), sel: ymd(now), ev: null, err: "", busy: false, showDone: false, form: null, nonce: 0, anim: 0, hl: null, opened: 0, sq: null, sr: null, sbusy: false };
 
 /* ===== 로그인 (워커가 구글 장기 인증을 보관하고, 이 앱은 앱 토큰만 갖는다) ===== */
 const tokenGet = () => lsGet("cal_apptoken");
@@ -245,7 +251,7 @@ function grid() {
   for (let d = 1; d <= days; d++) {
     const ds = S.y + "-" + p2(S.m + 1) + "-" + p2(d), c = (lead + d - 1) % 7, ev = dayEvs(ds);
     const dots = ev.slice(0, 6).map(e => '<i class="dot' + (isDone(e) ? " fin" : "") + '" style="background:' + (COL[typeOf(e.summary)] || "var(--ac)") + '"></i>').join("");
-    h += '<button class="dc' + (c === 0 ? " sun" : c === 6 ? " sat" : "") + (ds === today ? " today" : "") + (ds === S.sel ? " sel" : "") + '" data-day="' + ds + '"><span class="n">' + d + '</span><span class="dots">' + dots + "</span>" + (ev.length > 6 ? '<span class="more">+' + (ev.length - 6) + "</span>" : "") + "</button>";
+    h += '<button class="dc' + (c === 0 ? " sun" : c === 6 ? " sat" : "") + (ds === today ? " today" : "") + (ds === S.sel ? " sel" : "") + (S.hl && S.hl.sd <= ds && ds <= S.hl.ed ? " hl" : "") + '" data-day="' + ds + '"><span class="n">' + d + '</span><span class="dots">' + dots + "</span>" + (ev.length > 6 ? '<span class="more">+' + (ev.length - 6) + "</span>" : "") + "</button>";
   }
   return h + "</div>";
 }
@@ -253,7 +259,7 @@ function card(e) {
   const i = info(e), fin = isDone(e), c = COL[typeOf(e.summary)] || "var(--line)";
   const when = i.allDay ? (i.sd === i.ed ? "종일" : i.sd.slice(5) + " ~ " + i.ed.slice(5)) : i.st + "–" + i.et + (i.sd !== i.ed ? " (" + i.sd.slice(5) + " ~ " + i.ed.slice(5) + ")" : "");
   const dateTxt = S.sel && S.sq === null ? "" : i.sd.slice(0, 4) !== String(S.y) && S.sq !== null ? i.sd.replace(/-/g, ".") + " · " : i.sd.slice(5).replace("-", "/") + " · ";
-  return '<div class="card' + (fin ? " fin" : "") + '" style="border-left-color:' + c + '"><button class="ck' + (fin ? " on" : "") + '" data-ck="' + esc(e.id) + '" aria-label="완료 전환">' + (fin ? "✓" : "") + '</button><div class="b" data-ed="' + esc(e.id) + '"><h3>' + esc((e.summary || "(제목 없음)").replace(DONE, "")) + '</h3><div class="meta">' + dateTxt + when + (e.location ? " · " + esc(e.location) : "") + "</div></div></div>";
+  return '<div class="card' + (fin ? " fin" : "") + (S.hl && S.hl.id === e.id ? " hl" : "") + '" style="border-left-color:' + c + '"><button class="ck' + (fin ? " on" : "") + '" data-ck="' + esc(e.id) + '" aria-label="완료 전환">' + (fin ? "✓" : "") + '</button><div class="b" data-ed="' + esc(e.id) + '"><h3>' + esc((e.summary || "(제목 없음)").replace(DONE, "")) + '</h3><div class="meta">' + dateTxt + when + (e.location ? " · " + esc(e.location) : "") + "</div></div></div>";
 }
 function list() {
   const a = shown(), act = a.filter(e => !isDone(e)), dn = a.filter(isDone);
@@ -282,6 +288,7 @@ function render() {
 
 /* ===== 추가·수정 시트 ===== */
 function openForm(ev) {
+  S.opened = Date.now();
   const e = ev || null, i = e ? info(e) : null, base = S.sel || ymd(new Date());
   const raw = e ? (e.summary || "").replace(DONE, "") : "";
   const m = raw.match(/^\[([^\]]+)\]\s*/);
@@ -350,7 +357,7 @@ function moveMonth(d) {
   if (moving) return;
   const go = () => {
     S.m += d; if (S.m < 0) { S.m = 11; S.y--; } if (S.m > 11) { S.m = 0; S.y++; }
-    S.sel = null; S.ev = null; S.anim = d; moving = false; load();
+    S.sel = null; S.hl = null; S.ev = null; S.anim = d; moving = false; load();
   };
   const el = document.querySelector(".mv");
   if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) { go(); return; }
@@ -372,12 +379,41 @@ function moveMonth(d) {
   }, { passive: true });
 })();
 
+/* ===== 일정 누르기: 한 번 = 달력에서 날짜 강조, 길게 = 편집 ===== */
+function peek(e) {
+  if (!e) return;
+  const i = info(e);
+  if (S.sq !== null) {                                   // 검색 결과에서 누르면 그 날짜가 있는 달로 이동
+    const d = new Date(i.sd + "T00:00:00");
+    S.sq = null; S.sr = null; S.y = d.getFullYear(); S.m = d.getMonth(); S.sel = i.sd; S.hl = { id: e.id, sd: i.sd, ed: i.ed };
+    S.ev = null; load(); setTimeout(showGrid, 60); return;
+  }
+  S.hl = S.hl && S.hl.id === e.id ? null : { id: e.id, sd: i.sd, ed: i.ed };   // 같은 일정을 다시 누르면 해제
+  render(); if (S.hl) showGrid();
+}
+function showGrid() { const g = document.querySelector(".grid"); if (g) g.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
+let _fired = false;
+const pressFired = () => { const f = _fired; _fired = false; return f; };
+(function press() {
+  let tm = null, sx = 0, sy = 0;
+  const stop = () => { if (tm) { clearTimeout(tm); tm = null; } };
+  document.addEventListener("pointerdown", e => {
+    const b = e.target.closest && e.target.closest("[data-ed]"); if (!b || e.button > 0) return;
+    stop(); _fired = false; sx = e.clientX; sy = e.clientY;
+    tm = setTimeout(() => { tm = null; const ev = findEv(b.dataset.ed); if (!ev) return; _fired = true; try { navigator.vibrate && navigator.vibrate(15); } catch (er) {} openForm(ev); }, 500);
+  });
+  document.addEventListener("pointermove", e => { if (tm && (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10)) stop(); });
+  ["pointerup", "pointercancel"].forEach(n => document.addEventListener(n, stop));
+  document.addEventListener("scroll", stop, { passive: true, capture: true });
+  document.addEventListener("contextmenu", e => { if (e.target.closest && e.target.closest("[data-ed]")) e.preventDefault(); });
+})();
+
 /* ===== 이벤트 ===== */
 document.addEventListener("click", ev => {
   const t = ev.target.closest("[data-a],[data-day],[data-ck],[data-ed]"); if (!t) return;
-  if (t.dataset.day) { S.sel = S.sel === t.dataset.day ? null : t.dataset.day; render(); return; }
+  if (t.dataset.day) { S.hl = null; S.sel = S.sel === t.dataset.day ? null : t.dataset.day; render(); return; }
   if (t.dataset.ck) { toggleDone(t.dataset.ck); return; }
-  if (t.dataset.ed) { openForm(findEv(t.dataset.ed)); return; }
+  if (t.dataset.ed) { if (pressFired()) return; peek(findEv(t.dataset.ed)); return; }
   const a = t.dataset.a;
   if (a === "login") goLogin();
   else if (a === "out") { if (confirm("로그아웃할까요?")) signOut(); }
@@ -404,7 +440,7 @@ document.addEventListener("input", ev => {
   if (k === "sd" && f.ed < v) { f.ed = v; drawForm(); }
   else if (k === "allDay" || k === "rep") drawForm();
 });
-$("#sheet").addEventListener("click", ev => { if (ev.target.id === "sheet") { S.form = null; drawForm(); } });
+$("#sheet").addEventListener("click", ev => { if (ev.target.id === "sheet" && Date.now() - S.opened > 500) { S.form = null; drawForm(); } });
 
 /* ===== 시작 ===== */
 render();
