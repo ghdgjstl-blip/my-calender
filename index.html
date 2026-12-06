@@ -40,6 +40,8 @@ button.ghost{border-color:transparent;background:transparent;color:var(--ac);fon
 .dc.today .n{background:var(--ac);color:#fff;border-radius:999px;padding:0 6px}
 .dc.sel{background:var(--acbg);outline:2px solid var(--ac)}
 .dc.out{opacity:.35}
+.bar{align-self:start;height:4px;pointer-events:none;z-index:1}
+.bar.fin{opacity:.35}
 .dc.hl{background:var(--acbg);border-radius:0;box-shadow:inset 0 2px 0 var(--ac),inset 0 -2px 0 var(--ac);animation:hlp .5s ease-out}
 .dc.hl.hs{border-radius:10px 0 0 10px;box-shadow:inset 0 2px 0 var(--ac),inset 0 -2px 0 var(--ac),inset 2px 0 0 var(--ac)}
 .dc.hl.he{border-radius:0 10px 10px 0;box-shadow:inset 0 2px 0 var(--ac),inset 0 -2px 0 var(--ac),inset -2px 0 0 var(--ac)}
@@ -263,13 +265,34 @@ const shown = () => S.sel ? dayEvs(S.sel) : monthEvs();
 /* ===== 화면 ===== */
 function grid() {
   const first = new Date(S.y, S.m, 1), lead = first.getDay(), days = new Date(S.y, S.m + 1, 0).getDate(), today = ymd(new Date());
-  let h = '<div class="grid">' + ["일","월","화","수","목","금","토"].map(d => '<div class="dow">' + d + "</div>").join("");
-  for (let i = 0; i < lead; i++) h += "<span></span>";
-  for (let d = 1; d <= days; d++) {
-    const ds = S.y + "-" + p2(S.m + 1) + "-" + p2(d), c = (lead + d - 1) % 7, ev = dayEvs(ds);
-    const dots = ev.slice(0, 6).map(e => '<i class="dot' + (isDone(e) ? " fin" : "") + '" style="background:' + (COL[typeOf(e.summary)] || "var(--ac)") + '"></i>').join("");
-    h += '<button class="dc' + (c === 0 ? " sun" : c === 6 ? " sat" : "") + (ds === today ? " today" : "") + (ds === S.sel ? " sel" : "") + (S.hl && S.hl.sd <= ds && ds <= S.hl.ed ? " hl" + (S.hl.sd === ds || c === 0 || d === 1 ? " hs" : "") + (S.hl.ed === ds || c === 6 || d === days ? " he" : "") : "") + '" data-day="' + ds + '"><span class="n">' + d + '</span><span class="dots">' + dots + "</span>" + (ev.length > 6 ? '<span class="more">+' + (ev.length - 6) + "</span>" : "") + "</button>";
+  const mS = S.y + "-" + p2(S.m + 1) + "-01", mE = S.y + "-" + p2(S.m + 1) + "-" + p2(days), weeks = Math.ceil((lead + days) / 7), LN = 3, LH = 6;
+  // 며칠에 걸친 일정은 점 대신 하나의 선으로 그린다 (주마다 줄 번호를 정해 겹치지 않게)
+  const idx = ds => lead + (ds < mS ? 0 : ds > mE ? days : parseInt(ds.slice(8), 10)) - (ds < mS ? 0 : 1);
+  const multi = (S.ev || []).map(e => [e, info(e)]).filter(([e, i]) => i.sd < i.ed && i.ed >= mS && i.sd <= mE)
+    .map(([e, i]) => ({ e, s: idx(i.sd), t: i.ed > mE ? lead + days - 1 : idx(i.ed), rs: i.sd >= mS, re: i.ed <= mE }));
+  const barred = {}, lanesOf = [], bars = [];
+  for (let w = 0; w < weeks; w++) {
+    const segs = [];
+    multi.forEach(m => { const a = Math.max(m.s, w * 7), b = Math.min(m.t, w * 7 + 6); if (a <= b) segs.push({ m, c1: a - w * 7, c2: b - w * 7, st: m.s >= w * 7 && m.rs, en: m.t <= w * 7 + 6 && m.re }); });
+    segs.sort((p, q) => p.c1 - q.c1 || (q.c2 - q.c1) - (p.c2 - p.c1) || rank(p.m.e) - rank(q.m.e));
+    const le = []; let used = 0;
+    segs.forEach(g => { let l = 0; while (le[l] !== undefined && le[l] >= g.c1) l++; le[l] = g.c2; g.l = l; });
+    segs.filter(g => g.l < LN).forEach(g => {
+      used = Math.max(used, g.l + 1); g.w = w; bars.push(g);
+      for (let c = g.c1; c <= g.c2; c++) { const day = w * 7 + c - lead + 1; const ds = S.y + "-" + p2(S.m + 1) + "-" + p2(day); (barred[ds] = barred[ds] || []).push(g.m.e.id); }
+    });
+    lanesOf[w] = used;
   }
+  let h = '<div class="grid">' + ["일","월","화","수","목","금","토"].map(d => '<div class="dow">' + d + "</div>").join("");
+  for (let d = 1; d <= days; d++) {
+    const ds = S.y + "-" + p2(S.m + 1) + "-" + p2(d), c = (lead + d - 1) % 7, w = Math.floor((lead + d - 1) / 7), ev = dayEvs(ds).filter(e => !(barred[ds] || []).includes(e.id));
+    const dots = ev.slice(0, 6).map(e => '<i class="dot' + (isDone(e) ? " fin" : "") + '" style="background:' + (COL[typeOf(e.summary)] || "var(--ac)") + '"></i>').join("");
+    h += '<button class="dc' + (c === 0 ? " sun" : c === 6 ? " sat" : "") + (ds === today ? " today" : "") + (ds === S.sel ? " sel" : "") + (S.hl && S.hl.sd <= ds && ds <= S.hl.ed ? " hl" + (S.hl.sd === ds || c === 0 || d === 1 ? " hs" : "") + (S.hl.ed === ds || c === 6 || d === days ? " he" : "") : "") + '" data-day="' + ds + '" style="grid-row:' + (w + 2) + ';grid-column:' + (c + 1) + '"><span class="n">' + d + '</span><span class="dots" style="margin-top:' + (lanesOf[w] * LH) + 'px">' + dots + "</span>" + (ev.length > 6 ? '<span class="more">+' + (ev.length - 6) + "</span>" : "") + "</button>";
+  }
+  bars.forEach(g => {
+    const e = g.m.e, col = COL[typeOf(e.summary)] || "var(--ac)", r = (g.st ? 3 : 0) + "px " + (g.en ? 3 : 0) + "px " + (g.en ? 3 : 0) + "px " + (g.st ? 3 : 0) + "px";
+    h += '<i class="bar' + (isDone(e) ? " fin" : "") + '" style="grid-row:' + (g.w + 2) + ";grid-column:" + (g.c1 + 1) + "/" + (g.c2 + 2) + ";margin-top:" + (25 + g.l * LH) + "px;background:" + col + ";border-radius:" + r + ";" + (g.st ? "margin-left:3px;" : "") + (g.en ? "margin-right:3px;" : "") + '"></i>';
+  });
   return h + "</div>";
 }
 const isStar = e => !!(e && e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.star === "1");
