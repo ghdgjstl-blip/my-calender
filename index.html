@@ -25,6 +25,13 @@ button.ghost{border-color:transparent;background:transparent;color:var(--ac);fon
 .head{display:flex;align-items:center;gap:6px;margin-bottom:10px}
 .head h1{flex:1;margin:0;font-size:1.2rem;text-align:center}
 .head button{padding:6px 12px}
+.nxt{display:flex;align-items:center;gap:8px;width:100%;text-align:left;margin:0 0 10px;padding:9px 12px;border-radius:12px;background:var(--acbg);border-color:transparent}
+.nxt .nl{font-size:.72rem;color:var(--ac);font-weight:700;white-space:nowrap}
+.nxt .nt{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nxt .nd{font-weight:700;color:var(--ac);white-space:nowrap}
+.nxt .nd.hot{color:var(--danger)}
+.foot{display:flex;justify-content:space-between;align-items:center;margin:64px 2px 8px;color:var(--mut);font-size:.78rem}
+.foot .out{color:var(--mut);font-weight:400;font-size:.78rem;padding:4px 8px}
 .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px 0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px}
 .dow{font-size:.75rem;color:var(--mut);text-align:center;padding:4px 0}
 .dow:first-child,.dc.sun{color:#d4483b}
@@ -210,7 +217,7 @@ async function load() {
     S.ev = (j.items || []).filter(e => e.status !== "cancelled");
     lsSet(key, JSON.stringify(S.ev));
   } catch (e) { if (n !== S.nonce) return; S.err = e.message; if (S.ev === null) S.ev = []; }
-  S.busy = false; render();
+  S.busy = false; render(); nextLoad();
 }
 
 /* ===== 검색 (캘린더 전체에서 찾는다: 1년 전 ~ 2년 후) ===== */
@@ -274,6 +281,26 @@ function list() {
   if (dn.length) h += '<div class="sep"><button class="ghost" data-a="tgdone">' + (S.showDone ? "▾ 완료 " + dn.length + "건 접기" : "▸ 완료 " + dn.length + "건 보기") + "</button></div>" + (S.showDone ? dn.map(card).join("") : "");
   return h;
 }
+async function nextLoad() {
+  try {
+    const a = new Date(), b = new Date(); b.setDate(b.getDate() + 60);
+    const q = new URLSearchParams({ timeMin: a.toISOString(), timeMax: b.toISOString(), singleEvents: "true", orderBy: "startTime", maxResults: "30" });
+    const j = await api("?" + q);
+    S.nx = (j.items || []).filter(e => e.status !== "cancelled");
+    lsSet("cal_next", JSON.stringify(S.nx));
+    if (S.sq === null && !S.form) render();
+  } catch (e) {}
+}
+function nextBar() {
+  if (S.nx === undefined) { try { S.nx = JSON.parse(lsGet("cal_next") || "null"); } catch (e) { S.nx = null; } }
+  const now = new Date(), t0 = ymd(now);
+  const f = (S.nx || []).filter(x => !isDone(x)).map(x => [x, info(x)]).find(([x, i]) => i.allDay ? i.ed >= t0 : new Date(x.end.dateTime) > now);
+  if (!f) return "";
+  const x = f[0], i = f[1], d = Math.round((new Date(i.sd + "T00:00:00") - new Date(t0 + "T00:00:00")) / 864e5);
+  const tag = d < 0 ? "진행 중" : d === 0 ? "오늘" : "D-" + d;
+  const when = i.sd.slice(5).replace("-", "/") + (i.allDay ? "" : " " + i.st);
+  return '<button class="nxt" data-nx="' + esc(x.id) + '"><span class="nl">다음 일정</span><span class="nt">' + when + " · " + esc((x.summary || "(제목 없음)").replace(DONE, "")) + '</span><span class="nd' + (d <= 1 ? " hot" : "") + '">' + tag + "</span></button>";
+}
 function render() {
   const app = $("#app");
   if (!tokenGet()) {
@@ -286,9 +313,9 @@ function render() {
   if (S.sq !== null) { app.innerHTML = '<div class="head"><h1>검색</h1></div>' + (S.err ? '<div class="err">' + esc(S.err) + "</div>" : "") + searchView() + '<button class="pri fab" data-a="add" aria-label="일정 추가">+</button>'; const si = app.querySelector("[data-s=q]"); if (si && !S.sr && !S.sbusy) si.focus(); return; }
   const mv = S.ev !== null && S.anim ? (S.anim > 0 ? " inR" : " inL") : "";
   if (S.ev !== null) S.anim = 0;
+  h += nextBar();
   h += S.ev === null ? '<div class="empty">불러오는 중…</div>' : '<div class="mv' + mv + '">' + grid() + '<div class="sub"><span>' + (S.sel ? S.sel.slice(5).replace("-", "/") + " 일정" : mon + " 전체") + '</span><button class="ghost" data-a="all">' + (S.sel ? "이번 달 전체 보기" : "") + "</button></div>" + list() + "</div>";
-  h += '<div class="sub" style="margin-top:26px;justify-content:flex-start;gap:10px;flex-wrap:wrap"><button class="ghost" data-a="out">로그아웃</button>' +
-    "<span>" + (S.busy ? "동기화 중…" : "") + "</span></div>" + (pushMsg ? '<div class="meta" style="margin:-4px 2px 8px">' + esc(pushMsg) + "</div>" : "");
+  h += '<div class="foot"><span>' + (S.busy ? "동기화 중…" : "") + '</span><button class="ghost out" data-a="out">로그아웃</button></div>' + (pushMsg ? '<div class="meta" style="margin:-4px 2px 8px">' + esc(pushMsg) + "</div>" : "");
   app.innerHTML = h + '<button class="pri fab" data-a="add" aria-label="일정 추가">+</button>';
 }
 
@@ -420,13 +447,14 @@ const pressFired = () => { const f = _fired; _fired = false; return f; };
 
 /* ===== 이벤트 ===== */
 document.addEventListener("click", ev => {
-  const t = ev.target.closest("[data-a],[data-day],[data-ck],[data-ed]"); if (!t) return;
+  const t = ev.target.closest("[data-a],[data-day],[data-ck],[data-ed],[data-nx]"); if (!t) return;
+  if (t.dataset.nx) { const x = (S.nx || []).find(e => e.id === t.dataset.nx); if (x) { const t0 = ymd(new Date()), i = info(x), tg = i.sd < t0 ? t0 : i.sd, Y = +tg.slice(0, 4), M = +tg.slice(5, 7) - 1, same = Y === S.y && M === S.m; S.hl = null; S.sel = tg; S.y = Y; S.m = M; if (same) render(); else { S.ev = null; load(); } setTimeout(showGrid, 60); } return; }
   if (t.dataset.day) { S.hl = null; S.sel = S.sel === t.dataset.day ? null : t.dataset.day; render(); return; }
   if (t.dataset.ck) { toggleDone(t.dataset.ck); return; }
   if (t.dataset.ed) { if (pressFired()) return; peek(findEv(t.dataset.ed)); return; }
   const a = t.dataset.a;
   if (a === "login") goLogin();
-  else if (a === "out") { if (confirm("로그아웃할까요?")) signOut(); }
+  else if (a === "out") { if (confirm("로그아웃할까요? 다시 로그인해야 일정을 볼 수 있어요.")) signOut(); }
   else if (a === "prev" || a === "next") moveMonth(a === "next" ? 1 : -1);
   else if (a === "today") { const n = new Date(); const same = n.getFullYear() === S.y && n.getMonth() === S.m; S.y = n.getFullYear(); S.m = n.getMonth(); S.sel = ymd(n); if (same) render(); else { S.ev = null; load(); } }
   else if (a === "all") { S.sel = null; render(); }
