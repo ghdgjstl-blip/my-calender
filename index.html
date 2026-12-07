@@ -392,8 +392,10 @@ async function saveForm() {
   if (!f.allDay && f.sd === f.ed && f.et <= f.st) { f.err = "종료 시간이 시작 시간보다 빠릅니다."; drawForm(); return; }
   const summary = (f.fin ? "[완료] " : "") + (f.type ? "[" + f.type + "] " : "") + f.title.trim();
   const body = { summary, location: f.loc, description: f.desc };
-  if (f.allDay) { body.start = { date: f.sd }; body.end = { date: addDay(f.ed, 1) }; }
-  else { body.start = { dateTime: f.sd + "T" + f.st + ":00", timeZone: TZ }; body.end = { dateTime: f.ed + "T" + f.et + ":00", timeZone: TZ }; }
+  // 수정(PATCH)할 때 종일 ↔ 시간 지정을 바꾸면 이전 값(date/dateTime)이 남아 구글이 "Invalid start time"을 돌려주므로 반대쪽 값을 null로 지운다
+  const clr = f.id ? 1 : 0;
+  if (f.allDay) { body.start = Object.assign({ date: f.sd }, clr ? { dateTime: null } : {}); body.end = Object.assign({ date: addDay(f.ed, 1) }, clr ? { dateTime: null } : {}); }
+  else { body.start = Object.assign({ dateTime: f.sd + "T" + f.st + ":00", timeZone: TZ }, clr ? { date: null } : {}); body.end = Object.assign({ dateTime: f.ed + "T" + f.et + ":00", timeZone: TZ }, clr ? { date: null } : {}); }
   if (!f.id && f.rep) body.recurrence = ["RRULE:FREQ=" + f.rep + ";COUNT=" + Math.min(60, Math.max(2, parseInt(f.cnt, 10) || 2))];
   if (f.fin) body.reminders = { useDefault: false, overrides: [] };
   else if (f.id) body.reminders = { useDefault: true };
